@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Lottery Scratch Card</title>
+    
+    <!-- THIS IS THE MAGIC SCRIPT THAT MAKES IT A TELEGRAM MINI APP -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    
+    <!-- TAILWIND CSS FOR STYLING -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        body {
+            /* Use Telegram's background color automatically */
+            background-color: var(--tg-theme-bg-color, #1e1e1e);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-family: sans-serif;
+            overflow: hidden; /* Prevent scrolling */
+        }
+        
+        .scratch-container {
+            position: relative;
+            width: 300px;
+            height: 150px;
+            margin: 0 auto;
+            user-select: none;
+        }
+        
+        /* The hidden prize underneath */
+        .prize-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #f6d365 0%, #fda085 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            z-index: 1;
+        }
+        
+        /* The canvas (scratch) layer on top */
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 12px;
+            z-index: 2;
+            cursor: crosshair;
+            touch-action: none; /* Vital for mobile touch to work */
+        }
+
+        .btn-main {
+            background-color: var(--tg-theme-button-color, #3390ec);
+            color: var(--tg-theme-button-text-color, #ffffff);
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center h-screen">
+
+    <div class="text-center mb-6">
+        <h1 class="text-2xl font-bold mb-2">Daily Lottery</h1>
+        <p class="opacity-80">Scratch below to win!</p>
+    </div>
+
+    <div class="scratch-container shadow-xl">
+        <!-- The Prize (Hidden) -->
+        <div class="prize-layer">
+            <div class="text-3xl">🎉</div>
+            <div class="text-2xl font-bold text-black mt-2" id="prize-text">Loading...</div>
+        </div>
+        <!-- The Cover (Scratchable) -->
+        <canvas id="scratchCanvas"></canvas>
+    </div>
+
+    <div class="mt-8 w-full px-6">
+        <button id="claimBtn" class="btn-main w-full py-3 rounded-lg font-bold opacity-50 cursor-not-allowed" disabled onclick="claimPrize()">
+            Claim Prize
+        </button>
+    </div>
+
+    <script>
+        // 1. INITIALIZE TELEGRAM APP
+        const tg = window.Telegram.WebApp;
+        tg.expand(); // Tell Telegram to take up full screen
+
+        // Logic to determine prize (Simulation)
+        const prizes = ["10 Credits", "5 Credits", "Try Again", "50 Credits", "Jackpot!"];
+        const result = prizes[Math.floor(Math.random() * prizes.length)];
+        document.getElementById('prize-text').innerText = result;
+
+        // 2. SCRATCH CARD LOGIC
+        const canvas = document.getElementById('scratchCanvas');
+        const ctx = canvas.getContext('2d');
+        const width = 300;
+        const height = 150;
+        
+        // Set canvas actual size (resolution)
+        canvas.width = width;
+        canvas.height = height;
+
+        // Fill with silver overlay
+        ctx.fillStyle = '#C0C0C0';
+        ctx.fillRect(0, 0, width, height);
+        
+        // Add "Scratch Me" text
+        ctx.fillStyle = '#666666';
+        ctx.font = '20px Arial';
+        ctx.textAlign = "center";
+        ctx.fillText("SCRATCH HERE", width/2, height/2);
+
+        let isDrawing = false;
+        let scratchedPixels = 0;
+        const totalPixels = width * height;
+
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+            
+            if (e.touches) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function scratch(e) {
+            if (!isDrawing) return;
+            e.preventDefault(); // Stop scrolling while scratching
+
+            const pos = getMousePos(e);
+            
+            // Destination-out makes the drawing transparent (erasing)
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, 20, 0, Math.PI * 2);
+            ctx.fill();
+
+            checkProgress();
+        }
+
+        // Check how much has been scratched
+        function checkProgress() {
+            // Optimization: Don't check every single frame, maybe every 10th
+            // For simplicity, we check every time here but in production verify less often
+            if(Math.random() > 0.1) return; 
+
+            const imageData = ctx.getImageData(0, 0, width, height).data;
+            let transparentPixels = 0;
+            
+            // Check alpha channel (every 4th byte)
+            for (let i = 3; i < imageData.length; i += 4) {
+                if (imageData[i] === 0) transparentPixels++;
+            }
+
+            // If 50% is scratched, reveal all and enable button
+            if (transparentPixels / totalPixels > 0.4) {
+                canvas.style.opacity = '0'; // Fade out canvas
+                canvas.style.pointerEvents = 'none'; // Click through to prize
+                enableClaimButton();
+            }
+        }
+
+        function enableClaimButton() {
+            const btn = document.getElementById('claimBtn');
+            btn.disabled = false;
+            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            btn.innerText = `Claim: ${result}`;
+            
+            // Trigger haptic feedback on phone
+            tg.HapticFeedback.notificationOccurred('success');
+        }
+
+        function claimPrize() {
+            // Send data back to the bot
+            tg.sendData(JSON.stringify({ action: 'claim', prize: result }));
+            // Close the window
+            // tg.close(); 
+        }
+
+        // Event Listeners for Mouse and Touch
+        canvas.addEventListener('mousedown', (e) => { isDrawing = true; scratch(e); });
+        canvas.addEventListener('mousemove', scratch);
+        canvas.addEventListener('mouseup', () => { isDrawing = false; });
+        canvas.addEventListener('mouseleave', () => { isDrawing = false; });
+
+        canvas.addEventListener('touchstart', (e) => { isDrawing = true; scratch(e); });
+        canvas.addEventListener('touchmove', scratch);
+        canvas.addEventListener('touchend', () => { isDrawing = false; });
+
+    </script>
+</body>
+</html>
